@@ -23,6 +23,9 @@ var MediaColumns = []string{"sha256", "path", "mime", "ext", "bytes", "created",
 
 var ErrSchema = errors.New("rred media schema mismatch")
 
+// ErrNotReady means rred has not created rred.db or its tables yet, as on a first start.
+var ErrNotReady = errors.New("rred database not ready")
+
 // CompressedPath is the media.path value for an optimized file, relative to /data/media.
 func CompressedPath(sha, ext string) string {
 	return CompressedPrefix + sha[:2] + "/" + sha + ext
@@ -58,7 +61,9 @@ func dsn(path string, readOnly bool, busy time.Duration) string {
 	q := url.Values{}
 	q.Set("_busy_timeout", fmt.Sprint(busy.Milliseconds()))
 	q.Set("_txlock", "immediate")
-	if readOnly {
+	if !readOnly {
+		q.Set("mode", "rw") // never create rred.db; that is rred's job
+	} else {
 		q.Set("mode", "ro")
 		// Without a live WAL (rred stopped), even a read-only open would leave -wal/-shm files behind.
 		if _, err := os.Stat(path + "-wal"); errors.Is(err, os.ErrNotExist) {
@@ -69,7 +74,11 @@ func dsn(path string, readOnly bool, busy time.Duration) string {
 }
 
 // OpenRred opens rred.db and verifies the media schema. Read-only mode never writes or checkpoints the file.
+// It returns ErrNotReady while rred has not created its database yet.
 func OpenRred(path string, readOnly bool, busy time.Duration) (*Rred, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s does not exist yet", ErrNotReady, path)
+	}
 	db, err := sql.Open("sqlite3", dsn(path, readOnly, busy))
 	if err != nil {
 		return nil, err
@@ -102,6 +111,9 @@ func (r *Rred) CheckSchema() error {
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	if len(got) == 0 {
+		return fmt.Errorf("%w: rred.db has no media table yet", ErrNotReady)
 	}
 	want := slices.Sorted(slices.Values(MediaColumns))
 	slices.Sort(got)

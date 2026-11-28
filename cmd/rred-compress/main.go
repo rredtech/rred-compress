@@ -94,7 +94,12 @@ func runCmd(args []string) error {
 	if err := encode.CheckFormat(cfg.Format); err != nil {
 		return err
 	}
-	rred, err := store.OpenRred(cfg.RredDB(), cfg.DryRun, busyTimeout)
+	ctx, stop := signalContext()
+	defer stop()
+	rred, err := openRredWhenReady(ctx, cfg.RredDB(), cfg.DryRun)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -105,8 +110,6 @@ func runCmd(args []string) error {
 	}
 	defer state.Close()
 
-	ctx, stop := signalContext()
-	defer stop()
 	metrics := httpx.NewMetrics()
 	if cfg.HTTPAddr != "" && !*once {
 		if err := httpx.Serve(ctx, cfg.HTTPAddr, metrics); err != nil {
@@ -117,6 +120,26 @@ func runCmd(args []string) error {
 		"quality", cfg.Quality, "effort", cfg.Effort, "max_side", cfg.MaxSide, "min_savings", cfg.MinSavings,
 		"min_bytes", cfg.MinBytes, "workers", cfg.Workers, "data_dir", cfg.DataDir, "http", cfg.HTTPAddr)
 	return worker.New(cfg, rred, state, metrics).Run(ctx, *once)
+}
+
+// openRredWhenReady waits for rred to create its database, since both containers start together on first run.
+func openRredWhenReady(ctx context.Context, path string, readOnly bool) (*store.Rred, error) {
+	logged := false
+	for {
+		r, err := store.OpenRred(path, readOnly, busyTimeout)
+		if !errors.Is(err, store.ErrNotReady) {
+			return r, err
+		}
+		if !logged {
+			slog.Info("waiting for rred to create its database", "reason", err)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 func statsCmd(args []string) error {

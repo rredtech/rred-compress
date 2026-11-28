@@ -120,6 +120,20 @@ func TestSchemaGuard(t *testing.T) {
 	}
 }
 
+func TestNotReadyBeforeRredStarts(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rred.db")
+	if _, err := OpenRred(p, false, time.Second); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("missing file: got %v", err)
+	}
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("OpenRred must not create rred.db")
+	}
+	rawDB(t, p).Exec("CREATE TABLE other (x)")
+	if _, err := OpenRred(p, false, time.Second); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("no media table: got %v", err)
+	}
+}
+
 func holdWriteLock(t *testing.T, path string, d time.Duration) <-chan struct{} {
 	t.Helper()
 	db := rawDB(t, path)
