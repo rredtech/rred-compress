@@ -60,6 +60,13 @@ func (b BatchStats) Saved() int64 { return b.OrigBytes - b.NewBytes }
 
 // Run processes batches until ctx ends. With once it stops when no candidates are left.
 func (p *Processor) Run(ctx context.Context, once bool) error {
+	n, err := p.State.ResetSkippedOnChange(ctx, p.Cfg.EncodeFingerprint())
+	if err != nil {
+		return fmt.Errorf("check encode settings: %w", err)
+	}
+	if n > 0 {
+		slog.Info("encode settings changed; retrying previously skipped images", "count", n)
+	}
 	if err := p.loadExclusions(ctx); err != nil {
 		return err
 	}

@@ -100,6 +100,12 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// EncodeFingerprint covers every setting that decides whether an image ends up "skipped".
+func (c Config) EncodeFingerprint() string {
+	return fmt.Sprintf("format=%s quality=%d effort=%d max_side=%d min_savings=%g skip_animated=%t",
+		c.Format, c.Quality, c.Effort, c.MaxSide, c.MinSavings, c.SkipAnimated)
+}
+
 func (c Config) RredDB() string        { return filepath.Join(c.DataDir, "rred.db") }
 func (c Config) StateDB() string       { return filepath.Join(c.DataDir, "compress.db") }
 func (c Config) MediaDir() string      { return filepath.Join(c.DataDir, "media") }

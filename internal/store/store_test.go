@@ -204,6 +204,29 @@ func TestScanCandidates(t *testing.T) {
 	}
 }
 
+func TestResetSkippedOnChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compress.db")
+	s, err := OpenState(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	s.Put(ctx, sha('s'), Record{Status: StatusSkipped, OrigBytes: 10, NewBytes: 9}, 1)
+	s.Put(ctx, sha('d'), Record{Status: StatusDone, OrigBytes: 10, NewBytes: 5}, 1)
+	for _, tc := range []struct {
+		fp   string
+		want int64
+	}{{"a", 0}, {"a", 0}, {"b", 1}} {
+		if n, err := s.ResetSkippedOnChange(ctx, tc.fp); err != nil || n != tc.want {
+			t.Fatalf("fingerprint %s: got %d %v, want %d", tc.fp, n, err, tc.want)
+		}
+	}
+	if shas, _ := s.Shas(ctx); len(shas) != 1 || shas[0] != sha('d') {
+		t.Fatalf("only the done row should remain, got %v", shas)
+	}
+}
+
 func TestStateExclusions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "compress.db")
 	s, err := OpenState(path, false)

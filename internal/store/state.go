@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS state (
   orig_bytes INTEGER, new_bytes INTEGER, encode_ms INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, updated INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS pending_delete (path TEXT PRIMARY KEY, due_at INTEGER NOT NULL);`
+CREATE TABLE IF NOT EXISTS pending_delete (path TEXT PRIMARY KEY, due_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
+	settingsKey = "encode_settings"
 )
 
 // State is the sidecar's own compress.db.
@@ -112,7 +114,38 @@ func (s *State) copyFrom(path string) error {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// compress.db files from before the meta table have nothing to copy.
+	var value string
+	if err := src.QueryRow(`SELECT value FROM meta WHERE key=?`, settingsKey).Scan(&value); err == nil {
+		_, err = s.db.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, settingsKey, value)
+		return err
+	}
+	return nil
+}
+
+// ResetSkippedOnChange forgets "skipped" outcomes when the encode settings differ from the last run, so
+// those images are tried again with the new settings. It returns how many were reset.
+func (s *State) ResetSkippedOnChange(ctx context.Context, fingerprint string) (int64, error) {
+	var prev string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, settingsKey).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	var n int64
+	if err == nil && prev != fingerprint {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM state WHERE status=?`, StatusSkipped)
+		if err != nil {
+			return 0, err
+		}
+		n, _ = res.RowsAffected()
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		settingsKey, fingerprint)
+	return n, err
 }
 
 func (s *State) Close() error { return s.db.Close() }
