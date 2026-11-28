@@ -16,8 +16,18 @@ jobs:
     # Keep versions and packages in sync with the Dockerfile.
     container: golang:1.27-alpine3.24
     steps:
-      - run: apk add --no-cache build-base pkgconf vips-dev vips-heif libheif-aom
+      # tar and zstd are needed by actions/cache; busybox tar is not enough.
+      - run: apk add --no-cache build-base pkgconf vips-dev vips-heif libheif-aom tar zstd
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            /go/pkg/mod
+            /root/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-
       - run: CGO_ENABLED=1 go test ./...
 
   image:
